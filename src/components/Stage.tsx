@@ -18,13 +18,15 @@ export function Stage({ snap, joinUrl, joinLabel, sound = false }: { snap: Snaps
   const q = snap.question
   const ended = snap.status === 'ended' || snap.status === 'archived'
   const host = joinLabel.replace(/\/join\/.*$/, '')
+  // Wortwolke, die nur die Kursleitung füllt: kein Code, kein Abstimmungsstatus, Wolke immer sichtbar.
+  const teacherOnly = q?.type === 'wordcloud' && Boolean(q.config.teacherOnly)
 
   return (
     <div className="stage relative h-full w-full overflow-hidden bg-violett text-white">
       <div className="flex h-full flex-col px-[6cqw] pb-[4.5cqh] pt-[5cqh]">
         <header className="flex items-center justify-between gap-[2cqw]">
           <Logo tone="weiss" className="h-[clamp(12px,2.8cqh,40px)] w-auto opacity-90" />
-          {q && !snap.showQr && !ended && !snap.leaderboard ? (
+          {q && !teacherOnly && !snap.showQr && !ended && !snap.leaderboard ? (
             <p className="stage-meta !normal-case !tracking-normal text-white/70">
               {host} · Code <span className="tracking-[.1em] text-white">{snap.code}</span>
             </p>
@@ -59,7 +61,7 @@ export function Stage({ snap, joinUrl, joinLabel, sound = false }: { snap: Snaps
               <h1 className="stage-title mt-[1.5cqh] max-w-[80cqw] [overflow-wrap:anywhere]">{q.title}</h1>
               {q.description ? <p className="stage-sub mt-[2cqh] max-w-[70cqw] text-white/75">{q.description}</p> : null}
               <div className="stage relative mt-[6cqh] min-h-0 flex-1">
-                {snap.resultsVisible ? (
+                {snap.resultsVisible || teacherOnly ? (
                   <ResultView question={q} results={snap.results} />
                 ) : (
                   <Center>
@@ -72,7 +74,7 @@ export function Stage({ snap, joinUrl, joinLabel, sound = false }: { snap: Snaps
           )}
         </div>
 
-        {q && q.type !== 'board' && !ended && !snap.showQr && !snap.leaderboard ? (
+        {q && q.type !== 'board' && !teacherOnly && !ended && !snap.showQr && !snap.leaderboard ? (
           <footer className="stage-sub mt-[3cqh] flex items-center gap-[1cqw] text-white/60">
             {q.type === 'quiz' ? <QuizStatus snap={snap} /> : <span>{snap.votingOpen ? 'Abstimmung läuft' : 'Abstimmung geschlossen'}</span>}
             <span aria-hidden>·</span>

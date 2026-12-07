@@ -25,7 +25,7 @@ export function parseConfig(type: QuestionType, raw: unknown): QuestionConfig {
       return c
     }
     case 'wordcloud':
-      return z.object({ maxWords: z.number().int().min(1).max(5).default(3) }).parse(raw)
+      return z.object({ maxWords: z.number().int().min(1).max(5).default(3), teacherOnly: z.boolean().default(false) }).parse(raw)
     case 'open':
       return z.object({ maxLength: z.number().int().min(20).max(500).default(200), moderation: z.boolean().default(false) }).parse(raw)
     case 'quiz': {

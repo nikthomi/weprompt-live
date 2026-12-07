@@ -43,7 +43,15 @@ export function QuestionEditor({ question, responses }: { question: Question; re
       {question.type === 'choice' ? <ChoiceConfig config={config} set={set} /> : null}
       {question.type === 'scale' ? <ScaleConfig config={config} set={set} /> : null}
       {question.type === 'wordcloud' ? (
-        <NumberSelect label="Begriffe pro Person" value={config.maxWords ?? 3} options={[1, 2, 3, 4, 5]} onChange={v => set({ maxWords: v })} />
+        <div className="flex flex-col gap-5">
+          <Check checked={Boolean(config.teacherOnly)} onChange={v => set({ teacherOnly: v })}
+            label="Ich erfasse die Begriffe selbst (ohne QR-Code und Handys)" />
+          {config.teacherOnly ? (
+            <p className="wp-hint">Unter «Live steuern» erscheint ein Eingabefeld. Was du dort eintippst, wächst sofort in der Wortwolke auf dem Beamer. Code und QR-Code werden bei dieser Frage nicht gezeigt.</p>
+          ) : (
+            <NumberSelect label="Begriffe pro Person" value={config.maxWords ?? 3} options={[1, 2, 3, 4, 5]} onChange={v => set({ maxWords: v })} />
+          )}
+        </div>
       ) : null}
       {question.type === 'open' ? (
         <div className="flex flex-col gap-5">

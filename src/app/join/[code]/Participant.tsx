@@ -130,6 +130,14 @@ function Screen({ state, code, pid, onAnswered, onClosed }: {
   if (q.type === 'quiz') {
     return <QuizScreen key={q.id} state={state} q={q} code={code} pid={pid} onAnswered={onAnswered} onClosed={onClosed} />
   }
+  if (q.type === 'wordcloud' && q.config.teacherOnly) {
+    return (
+      <>
+        <QuestionHead q={q} />
+        <Message title="Schau auf den Beamer.">Nenne deine Begriffe laut. Die Kursleitung erfasst sie in der Wortwolke.</Message>
+      </>
+    )
+  }
   if (state.answered) {
     return <Message title="Danke! Deine Antwort wurde gespeichert.">Die nächste Frage erscheint hier automatisch.</Message>
   }

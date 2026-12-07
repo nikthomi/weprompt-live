@@ -12,6 +12,7 @@ import { LaunchHint } from '@/components/LaunchHint'
 import { StatusTag } from '@/components/StatusTag'
 import { createClient } from '@/lib/supabase/browser'
 import { throttle, useLiveChannel } from '@/lib/realtime'
+import { addTeacherWords, removeTeacherWord } from '../../../actions'
 import { typeLabel, type OpenItem, type Question, type Session, type Snapshot, type WordResult } from '@/lib/types'
 
 type Patch = Partial<Pick<Session, 'status' | 'current_question_id' | 'voting_open' | 'results_visible' | 'show_qr'>> & { reveal?: boolean; leaderboard?: boolean }
@@ -91,9 +92,15 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
     return () => clearTimeout(t)
   }, [isQuiz, snap.reveal, left, snap.question, snap.deadline, update])
 
-  const activate = useCallback((q: Question) => update({
-    status: 'live', current_question_id: q.id, voting_open: true, results_visible: session.auto_show_results, show_qr: false,
-  }), [update, session.auto_show_results])
+  // Wortwolke nur durch die Kursleitung: Handys bleiben zu, die Wolke ist sofort sichtbar.
+  const activate = useCallback((q: Question) => {
+    const teacherOnly = q.type === 'wordcloud' && Boolean(q.config.teacherOnly)
+    update({
+      status: 'live', current_question_id: q.id, voting_open: !teacherOnly,
+      results_visible: teacherOnly || session.auto_show_results, show_qr: false,
+    })
+  }, [update, session.auto_show_results])
+  const teacherOnly = qType === 'wordcloud' && Boolean(snap.question?.config.teacherOnly)
 
   // Nach der letzten Frage folgt bei Quiz-Sessions die Auswertung.
   const next = useCallback(() => {
@@ -223,12 +230,12 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
               )}
             </div>
             <div className="flex flex-wrap gap-x-8 gap-y-3 border-t border-mist pt-5">
-              {isBoard ? null : (
+              {isBoard || teacherOnly ? null : (
                 <Switch on={snap.votingOpen && left !== 0} disabled={pending || !snap.question} onClick={() => update({ voting_open: !(snap.votingOpen && left !== 0) })} keys="O">
                   {isQuiz ? 'Abstimmung offen (startet den Timer neu)' : 'Abstimmung offen'}
                 </Switch>
               )}
-              {isQuiz || isBoard ? null : (
+              {isQuiz || isBoard || teacherOnly ? null : (
                 <Switch on={snap.resultsVisible} disabled={pending || !snap.question} onClick={() => update({ results_visible: !snap.resultsVisible })} keys="E">
                   Ergebnisse auf dem Beamer
                 </Switch>
@@ -258,6 +265,10 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
             </p>
           </div>
 
+          {qType === 'wordcloud' && snap.question && isLive ? (
+            <TeacherWords key={snap.question.id} questionId={snap.question.id} teacherOnly={teacherOnly} onChange={load} />
+          ) : null}
+
           {isBoard && snap.question ? (
             <div className="panel">
               <p className="wp-label mb-3">Leinwand – erscheint genau so auf dem Beamer</p>
@@ -281,6 +292,67 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
         </div>
       </div>
     </div>
+  )
+}
+
+/**
+ * Begriffe selbst erfassen: Enter schickt ab, Komma trennt mehrere Begriffe.
+ * Bei «nur Kursleitung» die Hauptbedienung, sonst eine Ergänzung zu den Handys.
+ */
+function TeacherWords({ questionId, teacherOnly, onChange }: { questionId: string; teacherOnly: boolean; onChange: () => void }) {
+  const [text, setText] = useState('')
+  const [last, setLast] = useState<string[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [pending, start] = useTransition()
+  const inputRef = useRef<HTMLInputElement>(null)
+  const id = `tw-${questionId}`
+
+  function add() {
+    const value = text
+    if (!value.trim() || pending) return
+    setError(null)
+    start(async () => {
+      const r = await addTeacherWords(questionId, value)
+      if (r.error) { setError(r.error); return }
+      setLast(value.split(/[,;\n]/).map(w => w.replace(/\s+/g, ' ').trim()).filter(Boolean))
+      setText('')
+      onChange()
+      inputRef.current?.focus()
+    })
+  }
+  function undo() {
+    const words = last
+    if (!words.length) return
+    setError(null)
+    start(async () => {
+      for (const w of words) {
+        const r = await removeTeacherWord(questionId, w)
+        if (r.error) { setError(r.error); break }
+      }
+      setLast([])
+      onChange()
+      inputRef.current?.focus()
+    })
+  }
+
+  return (
+    <section className={`panel flex flex-col gap-3 ${teacherOnly ? 'ring-2 ring-amber' : ''}`} aria-labelledby={`${id}-h`}>
+      <h2 id={`${id}-h`} className="t-h3">{teacherOnly ? 'Begriffe erfassen' : 'Begriff selbst ergänzen'}</h2>
+      <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); add() }}>
+        <label htmlFor={id} className="sr-only">Begriff</label>
+        <input id={id} ref={inputRef} className="wp-input min-w-0 flex-1" value={text} maxLength={400} autoFocus={teacherOnly} autoComplete="off"
+          placeholder="Begriff eintippen, Enter" onChange={e => { setText(e.target.value); setError(null) }} />
+        <button type="submit" className="wp-btn wp-btn-primary" disabled={pending || !text.trim()}>Hinzufügen</button>
+      </form>
+      <p className="t-small text-gray">Mehrere Begriffe mit Komma trennen. Gleiche Begriffe nochmals eingeben, damit sie grösser werden.</p>
+      {last.length ? (
+        <p className="t-small" role="status">
+          Hinzugefügt: {last.join(', ')} ·{' '}
+          <button type="button" className="underline underline-offset-4" disabled={pending} onClick={undo}>Rückgängig</button>
+        </p>
+      ) : null}
+      {error ? <p role="alert" className="t-small text-coral">{error}</p> : null}
+    </section>
   )
 }
 

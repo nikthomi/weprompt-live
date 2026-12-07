@@ -17,6 +17,8 @@ export type QuestionConfig = {
   maxLabel?: string
   // wordcloud
   maxWords?: number
+  /** Wortwolke: nur die Kursleitung erfasst Begriffe, ohne QR-Code und ohne Handys. */
+  teacherOnly?: boolean
   // open
   maxLength?: number
   moderation?: boolean

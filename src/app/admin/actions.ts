@@ -190,3 +190,51 @@ export async function removeTeamMember(userId: string) {
   await supabase.from('live_admins').delete().eq('user_id', userId)
   revalidatePath('/admin/team')
 }
+
+// ── Wortwolke: Begriffe durch die Kursleitung ───────────────────────────────
+
+/**
+ * Die Kursleitung tippt Begriffe ein, z. B. wenn niemand das Handy benutzt.
+ * Komma oder Zeilenumbruch trennen mehrere Begriffe. Jeder Begriff zählt wie
+ * eine eigene Stimme (gleiche Begriffe werden grösser). Läuft über die
+ * Service Role, weil Antworten sonst nur über live_submit entstehen; der
+ * Beamer erfährt es über den Trigger auf live_responses.
+ */
+export async function addTeacherWords(questionId: string, raw: string): Promise<ActionResult & { added?: number }> {
+  const { supabase } = await assertAdmin()
+  const words = String(raw ?? '')
+    .split(/[,;\n]/)
+    .map(w => w.replace(/[\p{Cc}]/gu, ' ').replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+  if (words.length === 0) return { error: 'Bitte einen Begriff eingeben.' }
+  if (words.length > 20) return { error: 'Höchstens 20 Begriffe auf einmal.' }
+  if (words.some(w => w.length > 40)) return { error: 'Ein Begriff darf höchstens 40 Zeichen lang sein.' }
+
+  // Mit der Session der Person lesen: RLS bestätigt, dass sie die Frage sehen darf.
+  const { data: q } = await supabase.from('live_questions').select('id, session_id, type').eq('id', questionId).maybeSingle()
+  if (!q || q.type !== 'wordcloud') return { error: 'Diese Frage ist keine Wortwolke.' }
+
+  const rows = words.map(w => ({
+    session_id: q.session_id, question_id: q.id, participant_id: crypto.randomUUID(),
+    value: { words: [w] }, status: 'visible',
+  }))
+  const { error } = await createAdminClient().from('live_responses').insert(rows)
+  if (error) {
+    console.error('live: addTeacherWords fehlgeschlagen', error.code, error.message)
+    return { error: 'Speichern fehlgeschlagen. Prüfe die Verbindung und versuche es nochmals.' }
+  }
+  return { ok: true, added: rows.length }
+}
+
+/** Letzten von der Kursleitung erfassten Begriff entfernen (Tippfehler). */
+export async function removeTeacherWord(questionId: string, word: string): Promise<ActionResult> {
+  const { supabase } = await assertAdmin()
+  // Admins dürfen Antworten über RLS löschen: die jüngste Zeile mit genau diesem einen Begriff.
+  const { data } = await supabase.from('live_responses').select('id')
+    .eq('question_id', questionId).eq('value', JSON.stringify({ words: [word] }))
+    .order('created_at', { ascending: false }).limit(1)
+  const id = data?.[0]?.id
+  if (!id) return { error: 'Begriff nicht gefunden.' }
+  const { error } = await supabase.from('live_responses').delete().eq('id', id)
+  return error ? { error: 'Löschen fehlgeschlagen.' } : { ok: true }
+}
