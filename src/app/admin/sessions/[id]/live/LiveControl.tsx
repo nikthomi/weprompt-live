@@ -101,6 +101,12 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
     })
   }, [update, session.auto_show_results])
   const teacherOnly = qType === 'wordcloud' && Boolean(snap.question?.config.teacherOnly)
+  // Nur Wortwolken, die die Kursleitung füllt: kein Warteraum mit QR-Code, Start direkt bei Frage 1.
+  const noJoin = questions.length > 0 && questions.every(q => q.type === 'wordcloud' && q.config.teacherOnly)
+  const startSession = useCallback(() => {
+    if (noJoin) activate(questions[0])
+    else update({ status: 'live', current_question_id: null, show_qr: false })
+  }, [noJoin, activate, questions, update])
 
   // Nach der letzten Frage folgt bei Quiz-Sessions die Auswertung.
   const next = useCallback(() => {
@@ -112,8 +118,8 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
     if (board) return update({ leaderboard: false })
     const q = questions[index - 1]
     if (q) activate(q)
-    else if (index === 0) update({ current_question_id: null })
-  }, [questions, index, activate, update, board])
+    else if (index === 0 && !noJoin) update({ current_question_id: null })
+  }, [questions, index, activate, update, board, noJoin])
 
   // Tastatur: Pfeile = Fragen, O = Abstimmung, E = Ergebnisse, Q = QR-Code.
   useEffect(() => {
@@ -148,7 +154,7 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
         <div className="flex flex-wrap items-center gap-2">
           <PresentationWindowButton url={presentUrl} label="Präsentation" className="rounded-full px-4 py-2 font-[family-name:var(--font-brand)] text-[15px] font-semibold transition-colors hover:bg-white" />
           {isLive ? null : (
-            <button type="button" className="wp-btn wp-btn-primary" disabled={pending} onClick={() => update({ status: 'live', current_question_id: null, show_qr: false })}>
+            <button type="button" className="wp-btn wp-btn-primary" disabled={pending} onClick={startSession}>
               {snap.status === 'ended' ? 'Wieder öffnen' : 'Session starten'}
             </button>
           )}
@@ -216,7 +222,7 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
         <div className="order-1 flex min-w-0 flex-col gap-4 xl:order-2">
           <div className="panel flex flex-col gap-5">
             <div className="flex flex-wrap items-center gap-3">
-              <button type="button" className="wp-btn-quiet" disabled={pending || !isLive || index < 0} onClick={prev} aria-keyshortcuts="ArrowLeft">← Zurück</button>
+              <button type="button" className="wp-btn-quiet" disabled={pending || !isLive || index < 0 || (noJoin && index === 0)} onClick={prev} aria-keyshortcuts="ArrowLeft">← Zurück</button>
               {index < questions.length - 1 && !board ? (
                 <button type="button" className="wp-btn wp-btn-primary" disabled={pending || !isLive} onClick={next} aria-keyshortcuts="ArrowRight">
                   {index < 0 ? 'Erste Frage' : 'Nächste Frage'} →
@@ -246,7 +252,7 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
             </div>
             {!isLive ? (
               <p className="t-body rounded-[16px] bg-mist px-4 py-3">
-                {snap.status === 'ended' ? 'Die Session ist beendet.' : 'Starte die Session: Der Beamer zeigt dann den QR-Code, und Teilnehmende können beitreten.'}
+                {snap.status === 'ended' ? 'Die Session ist beendet.' : noJoin ? 'Starte die Session: Der Beamer zeigt direkt die erste Wortwolke, ohne QR-Code.' : 'Starte die Session: Der Beamer zeigt dann den QR-Code, und Teilnehmende können beitreten.'}
               </p>
             ) : null}
             {isQuiz && isLive ? (
