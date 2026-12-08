@@ -43,6 +43,10 @@ export function Stage({ snap, joinUrl, joinLabel, sound = false }: { snap: Snaps
             </Center>
           ) : snap.leaderboard ? (
             <Podium ranking={snap.ranking} sound={sound} />
+          ) : !q && snap.noJoin ? (
+            <Center>
+              <p className="stage-title [overflow-wrap:anywhere]">{snap.title}</p>
+            </Center>
           ) : !q || (snap.showQr && !manual) ? (
             <Welcome snap={snap} joinUrl={joinUrl} host={host} />
           ) : q.type === 'quiz' ? (

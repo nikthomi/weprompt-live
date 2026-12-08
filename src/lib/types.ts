@@ -88,6 +88,8 @@ export type PublicState = {
   leaderboard: boolean
   /** Die Session enthält Quizfragen: Teilnehmende wählen Name und Avatar. */
   hasQuiz: boolean
+  /** Nur Fragen, die die Kursleitung selbst füllt: nie Code oder QR-Code auf dem Beamer. */
+  noJoin?: boolean
   /** Quiz mit Timer: Ende der Antwortzeit (ms seit 1970, Serveruhr). */
   deadline: number | null
   /** Serveruhr beim Erstellen der Meldung, um die Uhr des Geräts abzugleichen. */
