@@ -38,7 +38,7 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
           <div className="flex flex-wrap gap-2">
             <PresentationWindowButton url={presentUrl(session.present_token)} />
             <Link href={`/admin/sessions/${id}/ergebnisse`} className="wp-btn-quiet">Ergebnisse</Link>
-            {session.status !== 'archived' ? <LiveControlLauncher href={`/admin/sessions/${id}/live`} presentationUrl={presentUrl(session.present_token)} className="wp-btn wp-btn-primary" /> : null}
+            {session.status !== 'archived' ? <LiveControlLauncher href={`/admin/sessions/${id}/live?start=1`} presentationUrl={presentUrl(session.present_token)} className="wp-btn wp-btn-primary" /> : null}
           </div>
         </div>
       </div>

@@ -15,6 +15,8 @@ import { throttle, useLiveChannel } from '@/lib/realtime'
 import { addTeacherWords, removeTeacherWord } from '../../../actions'
 import { typeLabel, type OpenItem, type Question, type Session, type Snapshot, type WordResult } from '@/lib/types'
 
+type Step = { label: string; hint: string; run: () => void }
+
 type Patch = Partial<Pick<Session, 'status' | 'current_question_id' | 'voting_open' | 'results_visible' | 'show_qr'>> & { reveal?: boolean; leaderboard?: boolean }
 
 export function LiveControl({ session, questions, initial, joinUrl, joinLabel, presentUrl }: {
@@ -108,12 +110,46 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
     else update({ status: 'live', current_question_id: null, show_qr: false })
   }, [noJoin, activate, questions, update])
 
-  // Nach der letzten Frage folgt bei Quiz-Sessions die Auswertung.
-  const next = useCallback(() => {
-    const q = questions[index + 1]
-    if (q) activate(q)
-    else if (hasQuiz && !board && index >= 0) showPodium()
-  }, [questions, index, activate, hasQuiz, board, showPodium])
+  const endSession = useCallback(() => {
+    if (confirm('Session beenden? Teilnehmende sehen danach «Danke fürs Mitmachen».')) update({ status: 'ended' })
+  }, [update])
+
+  // Ein Knopf «Weiter» macht immer den nächsten sinnvollen Schritt:
+  // Warteraum → Frage (Abstimmung offen) → Ergebnis → nächste Frage … → Auswertung → Ende.
+  const nextQuestion = questions[index + 1]
+  const forward: Step = nextQuestion
+    ? { label: index < 0 ? 'Erste Frage' : 'Nächste Frage', hint: `Frage ${index + 2}: ${nextQuestion.title}`, run: () => activate(nextQuestion) }
+    : hasQuiz && !board
+      ? { label: 'Auswertung zeigen', hint: 'Siegerpodest mit Platz 1 bis 3', run: showPodium }
+      : { label: 'Session beenden', hint: 'Teilnehmende sehen «Danke fürs Mitmachen»', run: endSession }
+  let step: Step
+  if (!isLive) step = { label: snap.status === 'ended' ? 'Wieder öffnen' : 'Session starten', hint: noJoin ? 'Der Beamer zeigt direkt die erste Wortwolke' : 'Der Beamer zeigt den QR-Code zum Beitreten', run: startSession }
+  else if (board) step = { label: 'Session beenden', hint: 'Teilnehmende sehen «Danke fürs Mitmachen»', run: endSession }
+  else if (isQuiz && !snap.reveal) step = { label: 'Auflösen', hint: 'Abstimmung schliesst, die richtige Antwort erscheint', run: () => update({ reveal: true }) }
+  else if (snap.question && !isBoard && !teacherOnly && snap.votingOpen) step = { label: 'Ergebnis zeigen', hint: 'Abstimmung schliesst, das Ergebnis erscheint auf dem Beamer', run: () => update({ voting_open: false, results_visible: true }) }
+  else step = forward
+
+  const responsesText = `${snap.responses} ${snap.responses === 1 ? 'Antwort' : 'Antworten'}`
+  const nowShowing = !isLive
+    ? (snap.status === 'ended' ? 'Die Session ist beendet.' : 'Die Session ist noch nicht gestartet.')
+    : board ? 'Jetzt auf dem Beamer: Siegerpodest'
+    : !snap.question ? `Jetzt auf dem Beamer: Warteraum mit QR-Code · ${snap.participants} ${snap.participants === 1 ? 'Person' : 'Personen'} beigetreten`
+    : `Jetzt: Frage ${index + 1} von ${questions.length} · ` + (
+      isBoard ? 'Leinwand'
+      : teacherOnly ? 'Wortwolke, du erfasst die Begriffe'
+      : isQuiz ? (snap.reveal ? `Aufgelöst · ${responsesText}` : `${left !== null && left > 0 ? `Noch ${Math.ceil(left)} s` : left === 0 ? 'Zeit abgelaufen' : 'Ohne Timer'} · ${responsesText}`)
+      : `${snap.votingOpen ? 'Abstimmung offen' : 'Abstimmung geschlossen'}${snap.resultsVisible ? ', Ergebnis sichtbar' : ''} · ${responsesText}`)
+
+  // «Live steuern» in der Übersicht startet eine Entwurfs-Session gleich mit.
+  const autoStarted = useRef(false)
+  useEffect(() => {
+    if (autoStarted.current || snap.status !== 'draft') return
+    if (new URLSearchParams(window.location.search).get('start') !== '1') return
+    autoStarted.current = true
+    router.replace(`/admin/sessions/${session.id}/live`)
+    const t = setTimeout(startSession, 0)
+    return () => clearTimeout(t)
+  }, [snap.status, router, session.id, startSession])
   const prev = useCallback(() => {
     if (board) return update({ leaderboard: false })
     const q = questions[index - 1]
@@ -121,12 +157,13 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
     else if (index === 0 && !noJoin) update({ current_question_id: null })
   }, [questions, index, activate, update, board, noJoin])
 
-  // Tastatur: Pfeile = Fragen, O = Abstimmung, E = Ergebnisse, Q = QR-Code.
+  // Tastatur: Leertaste oder → = Weiter, ← = Zurück, O = Abstimmung, E = Ergebnisse, Q = QR-Code.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement
       if (t.closest('input, textarea, select, [contenteditable], [data-board]') || e.metaKey || e.ctrlKey || e.altKey || !isLive) return
-      if (e.key === 'ArrowRight') { e.preventDefault(); next() }
+      if (e.key === ' ' && t.closest('button, a, summary')) return
+      if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); step.run() }
       else if (e.key === 'ArrowLeft') { e.preventDefault(); prev() }
       else if (snap.question && (e.key === 'o' || e.key === 'O')) update({ voting_open: !snap.votingOpen })
       else if (snap.question && (e.key === 'e' || e.key === 'E')) update(isQuiz ? { reveal: true } : { results_visible: !snap.resultsVisible })
@@ -135,7 +172,7 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [isLive, isQuiz, next, prev, update, snap.question, snap.votingOpen, snap.resultsVisible, snap.showQr, hasQuiz, board])
+  }, [isLive, isQuiz, step, prev, update, snap.question, snap.votingOpen, snap.resultsVisible, snap.showQr, hasQuiz, board])
 
   return (
     <div className="flex flex-col gap-6">
@@ -153,11 +190,6 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <PresentationWindowButton url={presentUrl} label="Präsentation" className="rounded-full px-4 py-2 font-[family-name:var(--font-brand)] text-[15px] font-semibold transition-colors hover:bg-white" />
-          {isLive ? null : (
-            <button type="button" className="wp-btn wp-btn-primary" disabled={pending} onClick={startSession}>
-              {snap.status === 'ended' ? 'Wieder öffnen' : 'Session starten'}
-            </button>
-          )}
           <details ref={actionsRef} className="relative">
             <summary className="flex h-10 w-10 cursor-pointer list-none items-center justify-center rounded-full font-bold tracking-[0.14em] transition-colors hover:bg-white [&::-webkit-details-marker]:hidden" aria-label="Weitere Aktionen">
               <span aria-hidden>•••</span>
@@ -171,7 +203,7 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
                 <button type="button" className="mt-1 w-full border-t border-black/10 px-3 pb-2 pt-3 text-left text-[15px] font-semibold text-coral hover:bg-mist disabled:opacity-50" disabled={pending}
                   onClick={() => {
                     actionsRef.current?.removeAttribute('open')
-                    if (confirm('Session beenden? Teilnehmende sehen danach «Danke fürs Mitmachen».')) update({ status: 'ended' })
+                    endSession()
                   }}>
                   Session beenden
                 </button>
@@ -222,53 +254,34 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
         <div className="order-1 flex min-w-0 flex-col gap-4 xl:order-2">
           <div className="panel flex flex-col gap-5">
             <div className="flex flex-wrap items-center gap-3">
-              <button type="button" className="wp-btn-quiet" disabled={pending || !isLive || index < 0 || (noJoin && index === 0)} onClick={prev} aria-keyshortcuts="ArrowLeft">← Zurück</button>
-              {index < questions.length - 1 && !board ? (
-                <button type="button" className="wp-btn wp-btn-primary" disabled={pending || !isLive} onClick={next} aria-keyshortcuts="ArrowRight">
-                  {index < 0 ? 'Erste Frage' : 'Nächste Frage'} →
-                </button>
-              ) : hasQuiz && !board ? (
-                <button type="button" className="wp-btn wp-btn-primary" disabled={pending || !isLive} onClick={showPodium} aria-keyshortcuts="ArrowRight A">
-                  Auswertung zeigen →
-                </button>
-              ) : (
-                <span className="t-small text-gray">{board ? 'Auswertung läuft' : 'Letzte Frage'}</span>
-              )}
+              <button type="button" className="wp-btn-quiet" disabled={pending || !isLive || (index < 0 && !board) || (noJoin && index === 0)} onClick={prev} aria-keyshortcuts="ArrowLeft">← Zurück</button>
+              <button type="button" className="wp-btn wp-btn-primary" disabled={pending} onClick={step.run} aria-keyshortcuts="ArrowRight Space">
+                {step.label} →
+              </button>
+              <p className="t-small min-w-0 flex-1 text-gray">{step.hint}</p>
             </div>
-            <div className="flex flex-wrap gap-x-8 gap-y-3 border-t border-mist pt-5">
-              {isBoard || teacherOnly ? null : (
-                <Switch on={snap.votingOpen && left !== 0} disabled={pending || !snap.question} onClick={() => update({ voting_open: !(snap.votingOpen && left !== 0) })} keys="O">
-                  {isQuiz ? 'Abstimmung offen (startet den Timer neu)' : 'Abstimmung offen'}
-                </Switch>
-              )}
-              {isQuiz || isBoard || teacherOnly ? null : (
-                <Switch on={snap.resultsVisible} disabled={pending || !snap.question} onClick={() => update({ results_visible: !snap.resultsVisible })} keys="E">
-                  Ergebnisse auf dem Beamer
-                </Switch>
-              )}
-              <Switch on={snap.showQr} disabled={pending || !isLive} onClick={() => update({ show_qr: !snap.showQr })} keys="Q">
-                QR-Code auf dem Beamer
-              </Switch>
-            </div>
-            {!isLive ? (
-              <p className="t-body rounded-[16px] bg-mist px-4 py-3">
-                {snap.status === 'ended' ? 'Die Session ist beendet.' : noJoin ? 'Starte die Session: Der Beamer zeigt direkt die erste Wortwolke, ohne QR-Code.' : 'Starte die Session: Der Beamer zeigt dann den QR-Code, und Teilnehmende können beitreten.'}
-              </p>
-            ) : null}
-            {isQuiz && isLive ? (
-              <div className="flex flex-wrap items-center gap-4 border-t border-mist pt-5">
-                <p className="font-[family-name:var(--font-brand)] text-[16px] font-semibold tabular-nums" aria-live="polite">
-                  {snap.reveal ? 'Aufgelöst' : left !== null && left > 0 ? `Noch ${Math.ceil(left)} s` : left === 0 ? 'Zeit abgelaufen' : 'Ohne Timer'}
-                  {' · '}{snap.responses} {snap.responses === 1 ? 'Antwort' : 'Antworten'}
-                </p>
-                {snap.reveal ? null : (
-                  <button type="button" className="wp-btn-quiet" disabled={pending} onClick={() => update({ reveal: true })} aria-keyshortcuts="E">Jetzt auflösen</button>
+            <p className="font-[family-name:var(--font-brand)] text-[16px] font-semibold tabular-nums" aria-live="polite">{nowShowing}</p>
+            <details className="border-t border-mist pt-4">
+              <summary className="t-small cursor-pointer text-gray">Feinsteuerung</summary>
+              <div className="mt-4 flex flex-wrap gap-x-8 gap-y-3">
+                {isBoard || teacherOnly ? null : (
+                  <Switch on={snap.votingOpen && left !== 0} disabled={pending || !snap.question} onClick={() => update({ voting_open: !(snap.votingOpen && left !== 0) })} keys="O">
+                    {isQuiz ? 'Abstimmung offen (startet den Timer neu)' : 'Abstimmung offen'}
+                  </Switch>
                 )}
+                {isQuiz || isBoard || teacherOnly ? null : (
+                  <Switch on={snap.resultsVisible} disabled={pending || !snap.question} onClick={() => update({ results_visible: !snap.resultsVisible })} keys="E">
+                    Ergebnisse auf dem Beamer
+                  </Switch>
+                )}
+                <Switch on={snap.showQr} disabled={pending || !isLive} onClick={() => update({ show_qr: !snap.showQr })} keys="Q">
+                  QR-Code gross auf dem Beamer
+                </Switch>
               </div>
-            ) : null}
-            <p className="t-small text-gray">
-              Tastatur: ← → Fragen wechseln · O Abstimmung · {isQuiz ? 'E Auflösen' : 'E Ergebnisse'} · Q QR-Code{hasQuiz ? ' · A Auswertung' : ''}
-            </p>
+              <p className="t-small mt-4 text-gray">
+                Tastatur: Leertaste oder → Weiter · ← Zurück · O Abstimmung · {isQuiz ? 'E Auflösen' : 'E Ergebnisse'} · Q QR-Code{hasQuiz ? ' · A Auswertung' : ''}
+              </p>
+            </details>
           </div>
 
           {qType === 'wordcloud' && snap.question && isLive ? (

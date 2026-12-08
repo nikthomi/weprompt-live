@@ -40,7 +40,7 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
         </div>
         <div className="flex flex-wrap items-center gap-1 md:justify-end">
           {s.status !== 'archived' ? (
-            <LiveControlLauncher href={`/admin/sessions/${s.id}/live`} presentationUrl={presentUrl(s.present_token)} className="inline-flex min-h-10 items-center rounded-full bg-black px-5 font-[family-name:var(--font-brand)] text-[15px] font-semibold text-white transition-[background,transform] hover:bg-violett active:scale-[.98]" />
+            <LiveControlLauncher href={`/admin/sessions/${s.id}/live?start=1`} presentationUrl={presentUrl(s.present_token)} className="inline-flex min-h-10 items-center rounded-full bg-black px-5 font-[family-name:var(--font-brand)] text-[15px] font-semibold text-white transition-[background,transform] hover:bg-violett active:scale-[.98]" />
           ) : (
             <Link href={`/admin/sessions/${s.id}`} className="inline-flex min-h-10 items-center rounded-full bg-black px-5 font-[family-name:var(--font-brand)] text-[15px] font-semibold text-white transition-[background,transform] hover:bg-violett active:scale-[.98]">Öffnen</Link>
           )}
