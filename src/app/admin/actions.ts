@@ -72,6 +72,14 @@ export async function setArchived(id: string, archived: boolean) {
   revalidatePath(`/admin/sessions/${id}`)
 }
 
+export async function reorderSessions(ids: string[]) {
+  const { supabase } = await assertAdmin()
+  z.array(z.uuid()).max(500).parse(ids)
+  const { error } = await supabase.rpc('live_reorder_sessions', { p_ids: ids })
+  if (error) throw new Error('Reihenfolge konnte nicht gespeichert werden.')
+  revalidatePath('/admin')
+}
+
 export async function resetSession(id: string) {
   const { supabase } = await assertAdmin()
   const { error } = await supabase.rpc('live_reset_session', { p_session_id: id })
