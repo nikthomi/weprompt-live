@@ -15,6 +15,11 @@ import { throttle, useLiveChannel } from '@/lib/realtime'
 import { addTeacherWords, removeTeacherWord } from '../../../actions'
 import { typeLabel, type OpenItem, type Question, type Session, type Snapshot, type WordResult } from '@/lib/types'
 
+/** Fragen, die die Kursleitung selbst füllt (Leinwand, Kursleitungs-Wortwolke). */
+function isManual(q: Pick<Question, 'type' | 'config'>) {
+  return q.type === 'board' || (q.type === 'wordcloud' && Boolean(q.config.teacherOnly))
+}
+
 type Step = { label: string; hint: string; run: () => void }
 
 type Patch = Partial<Pick<Session, 'status' | 'current_question_id' | 'voting_open' | 'results_visible' | 'show_qr'>> & { reveal?: boolean; leaderboard?: boolean }
@@ -94,17 +99,18 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
     return () => clearTimeout(t)
   }, [isQuiz, snap.reveal, left, snap.question, snap.deadline, update])
 
-  // Wortwolke nur durch die Kursleitung: Handys bleiben zu, die Wolke ist sofort sichtbar.
+  // Leinwand und Wortwolke der Kursleitung: Handys bleiben zu, Inhalt sofort sichtbar, nie ein QR-Code.
   const activate = useCallback((q: Question) => {
-    const teacherOnly = q.type === 'wordcloud' && Boolean(q.config.teacherOnly)
+    const manual = isManual(q)
     update({
-      status: 'live', current_question_id: q.id, voting_open: !teacherOnly,
-      results_visible: teacherOnly || session.auto_show_results, show_qr: false,
+      status: 'live', current_question_id: q.id, voting_open: !manual,
+      results_visible: manual || session.auto_show_results, show_qr: false,
     })
   }, [update, session.auto_show_results])
   const teacherOnly = qType === 'wordcloud' && Boolean(snap.question?.config.teacherOnly)
-  // Nur Wortwolken, die die Kursleitung füllt: kein Warteraum mit QR-Code, Start direkt bei Frage 1.
-  const noJoin = questions.length > 0 && questions.every(q => q.type === 'wordcloud' && q.config.teacherOnly)
+  const manualNow = teacherOnly || isBoard
+  // Nur Fragen, die die Kursleitung selbst füllt: kein Warteraum mit QR-Code, Start direkt bei Frage 1.
+  const noJoin = questions.length > 0 && questions.every(isManual)
   const startSession = useCallback(() => {
     if (noJoin) activate(questions[0])
     else update({ status: 'live', current_question_id: null, show_qr: false })
@@ -123,7 +129,7 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
       ? { label: 'Auswertung zeigen', hint: 'Siegerpodest mit Platz 1 bis 3', run: showPodium }
       : { label: 'Session beenden', hint: 'Teilnehmende sehen «Danke fürs Mitmachen»', run: endSession }
   let step: Step
-  if (!isLive) step = { label: snap.status === 'ended' ? 'Wieder öffnen' : 'Session starten', hint: noJoin ? 'Der Beamer zeigt direkt die erste Wortwolke' : 'Der Beamer zeigt den QR-Code zum Beitreten', run: startSession }
+  if (!isLive) step = { label: snap.status === 'ended' ? 'Wieder öffnen' : 'Session starten', hint: noJoin ? 'Der Beamer zeigt direkt die erste Frage, ohne QR-Code' : 'Der Beamer zeigt den QR-Code zum Beitreten', run: startSession }
   else if (board) step = { label: 'Session beenden', hint: 'Teilnehmende sehen «Danke fürs Mitmachen»', run: endSession }
   else if (isQuiz && !snap.reveal) step = { label: 'Auflösen', hint: 'Abstimmung schliesst, die richtige Antwort erscheint', run: () => update({ reveal: true }) }
   else if (snap.question && !isBoard && !teacherOnly && snap.votingOpen) step = { label: 'Ergebnis zeigen', hint: 'Abstimmung schliesst, das Ergebnis erscheint auf dem Beamer', run: () => update({ voting_open: false, results_visible: true }) }
@@ -167,12 +173,12 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
       else if (e.key === 'ArrowLeft') { e.preventDefault(); prev() }
       else if (snap.question && (e.key === 'o' || e.key === 'O')) update({ voting_open: !snap.votingOpen })
       else if (snap.question && (e.key === 'e' || e.key === 'E')) update(isQuiz ? { reveal: true } : { results_visible: !snap.resultsVisible })
-      else if (e.key === 'q' || e.key === 'Q') update({ show_qr: !snap.showQr })
+      else if ((e.key === 'q' || e.key === 'Q') && !manualNow) update({ show_qr: !snap.showQr })
       else if (hasQuiz && (e.key === 'a' || e.key === 'A')) update({ leaderboard: !board })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [isLive, isQuiz, step, prev, update, snap.question, snap.votingOpen, snap.resultsVisible, snap.showQr, hasQuiz, board])
+  }, [isLive, isQuiz, manualNow, step, prev, update, snap.question, snap.votingOpen, snap.resultsVisible, snap.showQr, hasQuiz, board])
 
   return (
     <div className="flex flex-col gap-6">
@@ -274,12 +280,14 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
                     Ergebnisse auf dem Beamer
                   </Switch>
                 )}
-                <Switch on={snap.showQr} disabled={pending || !isLive} onClick={() => update({ show_qr: !snap.showQr })} keys="Q">
-                  QR-Code gross auf dem Beamer
-                </Switch>
+                {manualNow || noJoin ? null : (
+                  <Switch on={snap.showQr} disabled={pending || !isLive} onClick={() => update({ show_qr: !snap.showQr })} keys="Q">
+                    QR-Code gross auf dem Beamer
+                  </Switch>
+                )}
               </div>
               <p className="t-small mt-4 text-gray">
-                Tastatur: Leertaste oder → Weiter · ← Zurück · O Abstimmung · {isQuiz ? 'E Auflösen' : 'E Ergebnisse'} · Q QR-Code{hasQuiz ? ' · A Auswertung' : ''}
+                Tastatur: Leertaste oder → Weiter · ← Zurück · O Abstimmung · {isQuiz ? 'E Auflösen' : 'E Ergebnisse'} {manualNow || noJoin ? '' : ' · Q QR-Code'}{hasQuiz ? ' · A Auswertung' : ''}
               </p>
             </details>
           </div>

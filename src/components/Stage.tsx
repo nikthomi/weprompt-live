@@ -20,13 +20,15 @@ export function Stage({ snap, joinUrl, joinLabel, sound = false }: { snap: Snaps
   const host = joinLabel.replace(/\/join\/.*$/, '')
   // Wortwolke, die nur die Kursleitung füllt: kein Code, kein Abstimmungsstatus, Wolke immer sichtbar.
   const teacherOnly = q?.type === 'wordcloud' && Boolean(q.config.teacherOnly)
+  // Leinwand und Kursleitungs-Wortwolke: nie Code oder QR-Code, die Kursleitung schreibt selbst.
+  const manual = teacherOnly || q?.type === 'board'
 
   return (
     <div className="stage relative h-full w-full overflow-hidden bg-violett text-white">
       <div className="flex h-full flex-col px-[6cqw] pb-[4.5cqh] pt-[5cqh]">
         <header className="flex items-center justify-between gap-[2cqw]">
           <Logo tone="weiss" className="h-[clamp(12px,2.8cqh,40px)] w-auto opacity-90" />
-          {q && !teacherOnly && !snap.showQr && !ended && !snap.leaderboard ? (
+          {q && !manual && !snap.showQr && !ended && !snap.leaderboard ? (
             <p className="stage-meta !normal-case !tracking-normal text-white/70">
               {host} · Code <span className="tracking-[.1em] text-white">{snap.code}</span>
             </p>
@@ -41,7 +43,7 @@ export function Stage({ snap, joinUrl, joinLabel, sound = false }: { snap: Snaps
             </Center>
           ) : snap.leaderboard ? (
             <Podium ranking={snap.ranking} sound={sound} />
-          ) : !q || snap.showQr ? (
+          ) : !q || (snap.showQr && !manual) ? (
             <Welcome snap={snap} joinUrl={joinUrl} host={host} />
           ) : q.type === 'quiz' ? (
             <>
