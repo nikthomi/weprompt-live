@@ -580,5 +580,5 @@ function RankCard({ me, profile }: { me: MyRank; profile: Profile | null }) {
    (cqi = Breite der Kachel). Beide Kacheln gleich gross, damit sie ruhig wirken. */
 function fitStyle(options: { label: string }[], max: number): React.CSSProperties {
   const longest = Math.max(4, ...options.flatMap(o => o.label.split(/\s+/)).map(w => w.length))
-  return { fontSize: `min(${max}px, ${(100 / (longest * 0.66)).toFixed(2)}cqi)`, lineHeight: 1.15 }
+  return { fontSize: `min(${max}px, ${(100 / (longest * 0.6)).toFixed(2)}cqi)`, lineHeight: 1.15, overflowWrap: 'anywhere' }
 }
