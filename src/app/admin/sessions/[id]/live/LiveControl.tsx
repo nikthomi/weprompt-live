@@ -8,6 +8,7 @@ import { BoardEditor } from '@/components/board/BoardEditor'
 import { useCountdown } from '@/lib/clock'
 import { ExportPng, pngName } from '@/components/ExportPng'
 import { PresentationWindowButton } from '@/components/PresentationWindowButton'
+import { FloatingPortal, useFloatingWindow, usePipSupported } from '@/components/FloatingControl'
 import { LaunchHint } from '@/components/LaunchHint'
 import { StatusTag } from '@/components/StatusTag'
 import { createClient } from '@/lib/supabase/browser'
@@ -39,6 +40,8 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
   const [pending, start] = useTransition()
   const stageRef = useRef<HTMLDivElement>(null)
   const actionsRef = useRef<HTMLDetailsElement>(null)
+  const pipSupported = usePipSupported()
+  const { pipWindow, open: openFloating, close: closeFloating } = useFloatingWindow()
 
   const load = useCallback(async () => {
     const { data } = await supabase.rpc('live_admin_snapshot', { p_session_id: session.id })
@@ -89,15 +92,18 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
   const showPodium = useCallback(() => update({ leaderboard: true, show_qr: false }), [update])
 
   // Quiz: bei Zeitablauf automatisch auflösen.
-  const left = useCountdown(isQuiz && !snap.reveal ? snap.deadline : null, snap.serverNow)
+  // Ist die Mini-Steuerung offen, liegt dieses Fenster meist verdeckt im Hintergrund:
+  // Zeitgeber dann im sichtbaren Mini-Fenster laufen lassen, sonst drosselt der Browser sie.
+  const left = useCountdown(isQuiz && !snap.reveal ? snap.deadline : null, snap.serverNow, pipWindow)
   const autoRevealed = useRef<string | null>(null)
   useEffect(() => {
     if (!isQuiz || snap.reveal || left !== 0 || !snap.question) return
     if (autoRevealed.current === `${snap.question.id}:${snap.deadline}`) return
     autoRevealed.current = `${snap.question.id}:${snap.deadline}`
-    const t = setTimeout(() => update({ reveal: true }), 400)
-    return () => clearTimeout(t)
-  }, [isQuiz, snap.reveal, left, snap.question, snap.deadline, update])
+    const w = pipWindow ?? window
+    const t = w.setTimeout(() => update({ reveal: true }), 400)
+    return () => w.clearTimeout(t)
+  }, [isQuiz, snap.reveal, left, snap.question, snap.deadline, update, pipWindow])
 
   // Leinwand und Wortwolke der Kursleitung: Handys bleiben zu, Inhalt sofort sichtbar, nie ein QR-Code.
   const activate = useCallback((q: Question) => {
@@ -177,8 +183,12 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
       else if (hasQuiz && (e.key === 'a' || e.key === 'A')) update({ leaderboard: !board })
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [isLive, isQuiz, manualNow, step, prev, update, snap.question, snap.votingOpen, snap.resultsVisible, snap.showQr, hasQuiz, board])
+    pipWindow?.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      pipWindow?.removeEventListener('keydown', onKey)
+    }
+  }, [isLive, isQuiz, manualNow, step, prev, update, snap.question, snap.votingOpen, snap.resultsVisible, snap.showQr, hasQuiz, board, pipWindow])
 
   return (
     <div className="flex flex-col gap-6">
@@ -196,6 +206,13 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <PresentationWindowButton url={presentUrl} label="Präsentation" className="rounded-full px-4 py-2 font-[family-name:var(--font-brand)] text-[15px] font-semibold transition-colors hover:bg-white" />
+          {pipSupported ? (
+            <button type="button" onClick={pipWindow ? closeFloating : openFloating} aria-pressed={Boolean(pipWindow)}
+              title="Kleine Steuerung, die immer im Vordergrund bleibt. Für ClickShare und andere Fensterfreigaben: Die Präsentation bleibt sichtbar und läuft weiter."
+              className={`rounded-full px-4 py-2 font-[family-name:var(--font-brand)] text-[15px] font-semibold transition-colors ${pipWindow ? 'bg-black text-white' : 'hover:bg-white'}`}>
+              {pipWindow ? 'Mini-Steuerung schliessen' : 'Mini-Steuerung'}
+            </button>
+          ) : null}
           <details ref={actionsRef} className="relative">
             <summary className="flex h-10 w-10 cursor-pointer list-none items-center justify-center rounded-full font-bold tracking-[0.14em] transition-colors hover:bg-white [&::-webkit-details-marker]:hidden" aria-label="Weitere Aktionen">
               <span aria-hidden>•••</span>
@@ -220,6 +237,12 @@ export function LiveControl({ session, questions, initial, joinUrl, joinLabel, p
       </div>
 
       <LaunchHint />
+      {pipWindow ? (
+        <FloatingPortal win={pipWindow}>
+          <MiniControl nowShowing={nowShowing} step={step} pending={pending} error={error}
+            backDisabled={pending || !isLive || (index < 0 && !board) || (noJoin && index === 0)} onBack={prev} />
+        </FloatingPortal>
+      ) : null}
       {error ? <p role="alert" className="rounded-[16px] bg-white px-4 py-3 ring-2 ring-coral">{error}</p> : null}
 
       <div className="grid items-start gap-6 xl:grid-cols-[320px_minmax(0,1fr)]">
@@ -380,6 +403,25 @@ function TeacherWords({ questionId, teacherOnly, onChange }: { questionId: strin
       ) : null}
       {error ? <p role="alert" className="t-small text-coral">{error}</p> : null}
     </section>
+  )
+}
+
+/** Inhalt der schwebenden Mini-Steuerung: Stand, Zurück, Weiter. Tastenkürzel gelten auch hier. */
+function MiniControl({ nowShowing, step, pending, error, backDisabled, onBack }: {
+  nowShowing: string; step: Step; pending: boolean; error: string | null; backDisabled: boolean; onBack: () => void
+}) {
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="font-[family-name:var(--font-brand)] text-[15px] font-semibold leading-snug tabular-nums" aria-live="polite">{nowShowing}</p>
+      <div className="flex items-center gap-2">
+        <button type="button" className="wp-btn-quiet" disabled={backDisabled} onClick={onBack} aria-keyshortcuts="ArrowLeft">←</button>
+        <button type="button" className="wp-btn wp-btn-primary flex-1 justify-center" disabled={pending} onClick={step.run} aria-keyshortcuts="ArrowRight Space">
+          {step.label} →
+        </button>
+      </div>
+      <p className="t-small text-gray">{step.hint}</p>
+      {error ? <p role="alert" className="t-small text-coral">{error}</p> : null}
+    </div>
   )
 }
 
