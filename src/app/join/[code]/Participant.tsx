@@ -252,11 +252,11 @@ function ChoiceInput({ q, onChange }: { q: PublicQuestion; onChange: (v: AnswerV
             type="button"
             role={multiple ? 'checkbox' : 'radio'}
             aria-checked={picked.includes(o.id)}
-            className={`choice-tile ${q.type === 'yesno' ? 'min-h-[110px] justify-center text-center !text-[28px]' : ''}`}
+            className={`choice-tile ${q.type === 'yesno' ? 'min-h-[110px] justify-center text-center !px-3 [container-type:inline-size]' : ''}`}
             onClick={() => toggle(o.id)}
           >
             {q.type === 'yesno' ? null : <span className={`choice-mark ${multiple ? 'square' : ''}`} aria-hidden />}
-            <span className="min-w-0 [overflow-wrap:anywhere]">{o.label}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]" style={q.type === 'yesno' ? fitStyle(options, 28) : undefined}>{o.label}</span>
           </button>
         ))}
       </div>
@@ -437,9 +437,9 @@ function QuizScreen({ state, q, code, pid, onAnswered, onClosed }: {
       {options.length === 2 && options.every(o => o.label.length <= 14) ? (
         <div className="grid grid-cols-2 gap-3" role="group" aria-label="Antwort wählen">
           {options.map(o => (
-            <button key={o.id} type="button" className="choice-tile min-h-[120px] justify-center text-center !text-[26px]"
+            <button key={o.id} type="button" className="choice-tile min-h-[120px] justify-center text-center !px-3 [container-type:inline-size]"
               disabled={Boolean(sending)} aria-busy={sending === o.id} onClick={() => answer(o.id)}>
-              {sending === o.id ? '…' : o.label}
+              <span style={fitStyle(options, 26)}>{sending === o.id ? '…' : o.label}</span>
             </button>
           ))}
         </div>
@@ -574,4 +574,11 @@ function RankCard({ me, profile }: { me: MyRank; profile: Profile | null }) {
       {me.rank === 1 ? <p className="t-h3 mt-6 text-amber">Gewonnen!</p> : podium ? <p className="t-h3 mt-6 text-amber">Auf dem Podest!</p> : null}
     </div>
   )
+}
+
+/* Zwei Kacheln nebeneinander: Schrift so gross wie möglich, aber das längste Wort passt immer in die Kachel
+   (cqi = Breite der Kachel). Beide Kacheln gleich gross, damit sie ruhig wirken. */
+function fitStyle(options: { label: string }[], max: number): React.CSSProperties {
+  const longest = Math.max(4, ...options.flatMap(o => o.label.split(/\s+/)).map(w => w.length))
+  return { fontSize: `min(${max}px, ${(100 / (longest * 0.66)).toFixed(2)}cqi)`, lineHeight: 1.15 }
 }
